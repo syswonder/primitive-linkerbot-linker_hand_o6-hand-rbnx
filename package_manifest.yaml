@@ -2,7 +2,7 @@
 manifestVersion: 1
 
 package:
-  name: robonix.primitive.linkerbot.o6
+  name: robonix.primitive.linkerbot.o6.hand
   version: 0.1.0
   description: LinkerHand O6 dexterous-hand primitive — axis-level position control + speed/torque limits over CAN.
   tags: [primitive, hand, gripper, dexterous, linkerbot, linkerhand, o6]

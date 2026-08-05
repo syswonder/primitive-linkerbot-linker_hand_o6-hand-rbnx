@@ -1,8 +1,8 @@
-# primitive-linkerbot-o6-rbnx
+# primitive-linkerbot-o6-hand-rbnx
 
 *[English](./README.md)*
 
-`robonix.primitive.linkerbot.o6` —— 面向 LinkerBot **LinkerHand O6** 五指灵巧手
+`robonix.primitive.linkerbot.o6.hand` —— 面向 LinkerBot **LinkerHand O6** 五指灵巧手
 (六轴)的 Robonix 原语。经 SocketCAN 直接驱动灵巧手,**不依赖 ROS**。
 
 LinkerHand 的 CAN 后端已 **vendored** 进本包(`linkerhand_o6/vendor/`,来自官方
