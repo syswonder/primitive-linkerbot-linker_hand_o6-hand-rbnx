@@ -2,7 +2,7 @@
 
 *[中文版](./README_CN.md)*
 
-`robonix.primitive.linkerbot.o6.hand` — Robonix primitive for the LinkerBot
+`robonix.primitive.linkerbot.linker_hand_o6.hand` — Robonix primitive for the LinkerBot
 **LinkerHand O6** five-finger dexterous hand (six axes). Drives the hand over
 SocketCAN directly, with **no ROS backend**.
 
