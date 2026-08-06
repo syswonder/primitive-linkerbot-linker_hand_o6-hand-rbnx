@@ -1,4 +1,4 @@
-# primitive-linkerbot-o6-hand-rbnx
+# primitive-linkerbot-linker_hand_o6-hand-rbnx
 
 *[English](./README.md)*
 
@@ -23,7 +23,7 @@ LinkerHand 的 CAN 后端已 **vendored** 进本包(`linkerhand_o6/vendor/`,来�
 | `robonix/primitive/hand/get_state` | gRPC | 读取当前各轴位置 |
 
 手指级契约(`move_finger` / `set_finger_*`)与 `state_joint` / `state_finger` 流
-(`topic_out`,需要本部署未运行的 ROS 后端)**有意不提供**。消费者从 `info` 读取
+(`topic_out`,需要本部署未运行的 ROS 后端)**目前暂未支持**。消费者从 `info` 读取
 轴与手指的映射,再驱动 `move_joint`。
 
 ## 轴布局

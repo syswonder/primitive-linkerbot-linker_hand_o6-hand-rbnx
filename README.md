@@ -1,4 +1,4 @@
-# primitive-linkerbot-o6-hand-rbnx
+# primitive-linkerbot-linker_hand_o6-hand-rbnx
 
 *[中文版](./README_CN.md)*
 
