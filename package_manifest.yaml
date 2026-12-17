@@ -20,10 +20,16 @@ start: bash scripts/start.sh
 # `driver` is the lifecycle interface (wired to on_init).
 capabilities:
   - name: robonix/primitive/hand/driver
+    transport: grpc
   - name: robonix/primitive/hand/info
+    transport: grpc
   - name: robonix/primitive/hand/move_joint
+    transport: grpc
   - name: robonix/primitive/hand/set_joint_speed_limits
+    transport: grpc
   - name: robonix/primitive/hand/set_joint_torque_limits
+    transport: grpc
   - name: robonix/primitive/hand/get_state
+    transport: grpc
 
 depends: []

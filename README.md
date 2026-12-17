@@ -85,8 +85,9 @@ Every field also falls back to a matching `O6_HAND_*` env var.
 
   Note that unlike the upstream SDK, this package does **not** read a sudo
   password from a committed yaml file.
-- `scripts/start.sh` defaults to `$HOME/miniconda3/envs/bb_d1_robonix/bin/python3`;
-  override with `LINKERHAND_O6_PYTHON`.
+- `scripts/build.sh` creates a self-contained uv venv under `rbnx-build/venv`
+  and installs all runtime deps there; `scripts/start.sh` uses it. Override the
+  interpreter with `LINKERHAND_O6_PYTHON` if you already have an env.
 
 ## Build and run
 

@@ -75,7 +75,7 @@ O6 固件本身用每轴 0–255 的原始值,而且**位置的极性是反的**
   本包完全不需要提权。
 
   注意与上游 SDK 不同,本包**不会**从提交进仓的 yaml 文件里读取 sudo 密码。
-- `scripts/start.sh` 默认使用 `$HOME/miniconda3/envs/bb_d1_robonix/bin/python3`,
+- `scripts/build.sh` 会在 `rbnx-build/venv` 下创建自包含的 uv 虚拟环境并安装全部运行时依赖，`scripts/start.sh` 直接使用它；
   可用 `LINKERHAND_O6_PYTHON` 覆盖。
 
 ## 构建与运行
