@@ -36,6 +36,13 @@ _HAND_IDS = {"right": 0x27, "left": 0x28}
 
 _RAW_MIN, _RAW_MAX = 0, 255
 
+# On-demand state reads wait for a reply to THIS query. The vendored backend's
+# receive thread updates x01/x35 asynchronously, so reading those attributes
+# right after send_frame can return the previous frame. These are per-query
+# timeouts, not stream rates.
+_STATE_REPLY_TIMEOUT_S = 0.25
+_REPLY_POLL_S = 0.002
+
 
 def _clamp01(value: float) -> float:
     return 0.0 if value < 0.0 else (1.0 if value > 1.0 else value)
@@ -104,11 +111,50 @@ class LinkerHandO6:
         except Exception:  # noqa: BLE001 — informational only
             return None
 
-    # ── position ─────────────────────────────────────────────────────────────
-    def read_joint_pos(self) -> list[float]:
-        """Current axis positions, [0,1] with 1 = closed, in AXIS_NAMES order."""
-        raw = self._backend.get_current_status()[:NUM_AXES]
-        return [_raw_to_pos(v) for v in raw]
+    # ── fresh replies / position ─────────────────────────────────────────────
+    def _wait_for_update(self, attr: str, trigger, timeout: float) -> list[int]:
+        """Run one request and return its reply, never the cached previous one.
+
+        The vendored backend's receive thread replaces `backend.<attr>` with a
+        new list whenever a matching frame arrives (`process_response`), so list
+        identity — not value — tells us a reply to THIS request arrived even if
+        the measured values did not change. Raises TimeoutError when no fresh
+        reply arrives within `timeout` seconds.
+        """
+        backend = self._backend
+        previous = getattr(backend, attr)
+        deadline = time.monotonic() + timeout
+        trigger()
+        while True:
+            current = getattr(backend, attr)
+            if current is not previous:
+                return list(current)
+            if time.monotonic() >= deadline:
+                raise TimeoutError(f"no fresh CAN reply for {attr} within {timeout:.3f}s")
+            time.sleep(_REPLY_POLL_S)
+
+    def read_joint_pos(self, timeout: float = _STATE_REPLY_TIMEOUT_S) -> list[float]:
+        """Current axis positions, [0,1] with 1 = closed, in AXIS_NAMES order.
+
+        Sends a fresh 0x01 query and waits for the reply to that query. Raises
+        TimeoutError if no fresh reply arrives and ValueError if the reply is
+        shorter than the six axes.
+        """
+        raw = self._wait_for_update("x01", self._backend.get_current_status, timeout)
+        if len(raw) < NUM_AXES:
+            raise ValueError(f"position reply has {len(raw)} values, expected {NUM_AXES}")
+        return [_raw_to_pos(v) for v in raw[:NUM_AXES]]
+
+    def read_faults(self, timeout: float = _STATE_REPLY_TIMEOUT_S) -> list[int]:
+        """Per-axis O6 motor fault codes (0 = no fault) from a fresh 0x35 reply.
+
+        Raises TimeoutError if no fresh reply arrives and ValueError if the
+        reply is shorter than the six axes.
+        """
+        raw = self._wait_for_update("x35", self._backend.get_fault, timeout)
+        if len(raw) < NUM_AXES:
+            raise ValueError(f"fault reply has {len(raw)} codes, expected {NUM_AXES}")
+        return [int(v) for v in raw[:NUM_AXES]]
 
     def set_joint_pos(self, joint_pos) -> None:
         """Command axis positions, [0,1] with 1 = closed, in AXIS_NAMES order."""
@@ -147,8 +193,8 @@ class LinkerHandO6:
         return list(self._backend.get_temperature())[:NUM_AXES]
 
     def get_fault(self) -> list[int]:
-        """Per-axis motor fault codes, raw firmware units; 0 = no fault."""
-        return list(self._backend.get_fault())[:NUM_AXES]
+        """Per-axis motor fault codes (0 = no fault), from a fresh 0x35 reply."""
+        return self.read_faults()
 
     # ── teardown ─────────────────────────────────────────────────────────────
     def close_can(self) -> None:

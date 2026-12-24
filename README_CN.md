@@ -20,11 +20,16 @@ LinkerHand 的 CAN 后端已 **vendored** 进本包(`linkerhand_o6/vendor/`,来�
 | `robonix/primitive/hand/move_joint` | gRPC | 轴级位置控制 |
 | `robonix/primitive/hand/set_joint_speed_limits` | gRPC | 每轴速度上限 |
 | `robonix/primitive/hand/set_joint_torque_limits` | gRPC | 每轴力矩上限 |
-| `robonix/primitive/hand/get_state` | gRPC | 读取当前各轴位置 |
+| `robonix/primitive/hand/get_state` | gRPC | 读取测得位置、采集时间、运动标志与故障(接触力不可用) |
 
 手指级契约(`move_finger` / `set_finger_*`)与 `state_joint` / `state_finger` 流
 (`topic_out`,需要本部署未运行的 ROS 后端)**目前暂未支持**。消费者从 `info` 读取
 轴与手指的映射,再驱动 `move_joint`。
+
+以上六个契约都是**全局契约**,由 robonix 源码树解析。`get_state` 对应
+`capabilities/primitive/hand/get_state.v1.toml`(IDL `hand/srv/GetHandState.srv`,
+来自 robonix PR #398);本包不携带 `capabilities/` 目录,也没有包内契约或 IDL,
+因此不会与全局契约 ID 冲突。
 
 ## 轴布局
 
@@ -50,6 +55,23 @@ LinkerHand 的 CAN 后端已 **vendored** 进本包(`linkerhand_o6/vendor/`,来�
 O6 固件本身用每轴 0–255 的原始值,而且**位置的极性是反的**(255 = 完全张开)。
 换算只发生在 `linkerhand_o6/hand.py` 一处,并已对照上游 SDK 自带的预设姿态校验
 (其"张开"姿态为全 255)。
+
+## 状态反馈(`get_state`)
+
+`robonix/primitive/hand/get_state` 是按需测量 RPC(`state_joint` / `state_finger` 流不提供)。
+每次调用都做一次全新采集,不把命令目标或缓存回复当作测量值。
+
+| 字段 | 本原语的填充方式 |
+|---|---|
+| `state.joints` | 一次全新的 0x01 位置回复:按 `info` 名称返回全部六轴,归一化 `[0,1]`(`1` = 闭合),上报采集起点那次测得值。 |
+| `sampled_at_unix_s` | 采集开始时、发出第一个查询前读取的 `time.time()`。 |
+| `moving` | 两次全新位置回复间隔至少 100 ms,任一轴变化达到一个固件步长(`1/255` ≈ 0.0039 归一化值)即为 `true`。这是短时位置差观测,不是速度估计:慢于每窗口一步的运动可能读成 `false`,且 `false` 不能证明没有接触。 |
+| `faults` | 一次全新的 0x35 电机故障码回复。六轴码全为 `0` 时为空;否则每个故障轴一条字符串(`"<轴名>: motor fault code N (...)"`)。按厂商 API 文档:1 电流过载、2 温度过高、3 编码错误、4 过压/欠压;未知非零码原样上报。 |
+| `contact_forces_valid` / `contacts` | 恒为 `false` / `[]`。O6 CAN SDK 只提供压力传感器原始计数(0–255),没有牛顿标定;实测的右手 SN 也报告 `touch_type = -1`(无压感)。契约禁止用原始单位、电流或力矩上限代替牛顿值,因此本原语不声称接触力。 |
+
+驱动未初始化、0.25 s 内没有收到位置或故障回复、或回复不足六轴时,`get_state` 返回
+`ok=false`,原因写入 `message`,且不填充状态数组。采集过程在约 100 ms 运动窗口内持有
+驱动锁,命令不会插进两次位置采样之间。
 
 ## 配置
 
@@ -90,6 +112,16 @@ rbnx caps -v | grep hand   # 确认 6 个能力已注册且 provider 处于 ACTI
 除此之外没有额外清理,因此不提供 `scripts/stop.sh`。关停时**有意保持 CAN 接口
 处于 up** —— 总线上可能还挂着别的设备。
 
+## 测试
+
+`tests/test_get_state.py` 不需要 CAN 或实体手:覆盖 `get_state` 字段映射、新鲜回复与缓存
+回复的区分、超时/短回复处理,以及 `info` / `move_joint` / `set_joint_*_limits` 与重新生成
+的全局 stub 的兼容性。
+
+```bash
+bash scripts/test.sh
+```
+
 ## 安全
 
 - 先做只读检查(`info` / `get_state`),再下发 `move_joint`。
@@ -102,12 +134,13 @@ rbnx caps -v | grep hand   # 确认 6 个能力已注册且 provider 处于 ACTI
 
 ```
 package_manifest.yaml   config.spec   README.md   README_CN.md
-scripts/{build.sh, start.sh}
+scripts/{build.sh, start.sh, test.sh}
 linkerhand_o6/
   __init__.py   main.py            # robonix 契约层
   hand.py                          # 归一化 [0,1] 封装
   vendor/                          # vendored LinkerHand SDK —— 见其 README
     linker_hand_o6_can.py  color_msg.py  can_iface.py  UPSTREAM_COMMIT
+tests/test_get_state.py            # 无硬件状态/处理器测试
 ```
 
 ## 许可
