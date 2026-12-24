@@ -13,11 +13,16 @@ package:
 build: bash scripts/build.sh
 start: bash scripts/start.sh
 
-# Joint-level (axis) rpc contracts served over gRPC. The finger-level
-# (move_finger / set_finger_*) and state_joint/state_finger (topic_out, need a
-# ROS backend this deployment does not run) contracts are intentionally not
-# provided — info exposes each axis's finger+type so consumers can map fingers.
-# `driver` is the lifecycle interface (wired to on_init).
+# Joint-level (axis) rpc contracts served over gRPC. All six are GLOBAL
+# contracts resolved from the robonix source tree; get_state is
+# capabilities/primitive/hand/get_state.v1.toml (IDL hand/srv/GetHandState.srv,
+# added in robonix PR #398). This package ships no local capabilities/ overlay,
+# so there is no duplicate local get_state contract ID.
+#
+# The finger-level (move_finger / set_finger_*) and state_joint/state_finger
+# (topic_out, need a ROS backend this deployment does not run) contracts are
+# intentionally not provided — info exposes each axis's finger+type so consumers
+# can map fingers. `driver` is the lifecycle interface (wired to on_init).
 capabilities:
   - name: robonix/primitive/hand/driver
     transport: grpc

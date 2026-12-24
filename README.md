@@ -23,12 +23,18 @@ copied, what was changed, and how to refresh it.
 | `robonix/primitive/hand/move_joint` | gRPC | axis-level position control |
 | `robonix/primitive/hand/set_joint_speed_limits` | gRPC | per-axis speed ceilings |
 | `robonix/primitive/hand/set_joint_torque_limits` | gRPC | per-axis torque ceilings |
-| `robonix/primitive/hand/get_state` | gRPC | read the current axis positions |
+| `robonix/primitive/hand/get_state` | gRPC | measured positions, acquisition time, motion flag and faults (contact forces unavailable) |
 
 The finger-level contracts (`move_finger` / `set_finger_*`) and the `state_joint` /
 `state_finger` streams (`topic_out`, which would need a ROS backend this deployment
 does not run) are **intentionally not provided**. Consumers read the axis↔finger
 mapping from `info` and then drive `move_joint`.
+
+All six contracts are **global** contracts resolved from the robonix source tree.
+`get_state` is `capabilities/primitive/hand/get_state.v1.toml` (IDL
+`hand/srv/GetHandState.srv`, added in robonix PR #398); this package ships no
+`capabilities/` directory and no package-local contract or IDL, so it cannot
+collide with the global contract ID.
 
 ## Axis layout
 
@@ -57,6 +63,27 @@ The O6 firmware itself speaks raw 0–255 per axis, and for **position its
 polarity is inverted** (255 = fully open). `linkerhand_o6/hand.py` is the only
 place that conversion happens; it is unit-checked against the upstream SDK's own
 preset poses (its "张开" / open pose is all-255).
+
+## State feedback (`get_state`)
+
+`robonix/primitive/hand/get_state` is the on-demand measurement RPC (the
+`state_joint` / `state_finger` streams are not served). Each call performs a
+fresh acquisition; no command target or cached reply is reported as a
+measurement.
+
+| Field | How this primitive fills it |
+|---|---|
+| `state.joints` | One fresh 0x01 position reply: all six axes by `info` name, normalized `[0,1]` (`1` = closed), reporting the first measured sample. |
+| `sampled_at_unix_s` | `time.time()` captured at the start of the acquisition, before the first query. |
+| `moving` | `true` iff any axis changes by at least one firmware step (`1/255` ≈ 0.0039 normalized) between two fresh position replies at least 100 ms apart. It is a short position-difference observation, not a velocity estimate: motion slower than one step per window reads `false`, and `false` does not establish contact. |
+| `faults` | One fresh 0x35 motor-fault-code reply. Empty when all six codes are `0`; otherwise one string per faulty axis (`"<axis>: motor fault code N (...)"`). Per the vendor API reference: 1 current overload, 2 over-temperature, 3 encoder error, 4 over/under-voltage; unknown nonzero codes are reported verbatim. |
+| `contact_forces_valid` / `contacts` | Always `false` / `[]`. The O6 CAN SDK only exposes raw pressure-sensor counts (0–255), with no newton calibration, and the tested right-hand unit's serial number reports `touch_type = -1` (no touch sensor). The contract forbids substituting raw units, current or torque limits for newtons, so no contact force is claimed. |
+
+If the driver is not initialized, a position or fault reply does not arrive
+within 0.25 s, or a reply is shorter than six axes, `get_state` returns
+`ok=false` with a reason in `message` and no state arrays are populated. The
+acquisition holds the driver lock for the ~100 ms motion window so a command
+cannot interleave with the two position samples.
 
 ## Configuration
 
@@ -102,6 +129,17 @@ and releases the CAN handle). There is no cleanup beyond that, so no
 `scripts/stop.sh` is provided. The CAN interface is deliberately left **up** on
 shutdown — it may be shared with other devices on the bus.
 
+## Tests
+
+`tests/test_get_state.py` runs without CAN or a physical hand: it covers the
+`get_state` field mapping, fresh-reply vs cached-reply behaviour, timeout/short
+reply handling, and compatibility of `info` / `move_joint` / `set_joint_*_limits`
+with the regenerated global stubs.
+
+```bash
+bash scripts/test.sh
+```
+
 ## Safety
 
 - Do the read-only checks first (`info` / `get_state`) before commanding `move_joint`.
@@ -116,12 +154,13 @@ shutdown — it may be shared with other devices on the bus.
 
 ```
 package_manifest.yaml   config.spec   README.md   README_CN.md
-scripts/{build.sh, start.sh}
+scripts/{build.sh, start.sh, test.sh}
 linkerhand_o6/
   __init__.py   main.py            # robonix contract surface
   hand.py                          # normalized [0,1] wrapper
   vendor/                          # vendored LinkerHand SDK — see its README
     linker_hand_o6_can.py  color_msg.py  can_iface.py  UPSTREAM_COMMIT
+tests/test_get_state.py            # no-hardware state/handler tests
 ```
 
 ## License

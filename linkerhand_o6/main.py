@@ -9,7 +9,7 @@ Owns the joint-level robonix/primitive/hand/* contracts, served over gRPC:
   robonix/primitive/hand/move_joint               rpc   set axis positions by name
   robonix/primitive/hand/set_joint_speed_limits   rpc   per-axis speed limit by name
   robonix/primitive/hand/set_joint_torque_limits  rpc   per-axis torque limit by name
-  robonix/primitive/hand/get_state                rpc   read current axis positions [0,1]
+  robonix/primitive/hand/get_state                rpc   measured positions, motion, faults
 
 The hardware is driven through linkerhand_o6.hand.LinkerHandO6, which wraps the
 vendored O6 CAN backend from the official LinkerHand Python SDK (see
@@ -18,9 +18,24 @@ the contract's normalized [0,1]. All values crossing this file's gRPC surface
 are [0,1]: for position 1=closed/0=open, for speed/torque 1=max/0=min. The hand
 has 6 control axes (see _AXES), each self-describing via info.
 
-State readback uses the get_state rpc (this deployment has no ROS backend, so
-the state_joint / state_finger topic_out streams are not served; get_state is
-the axis-level on-demand equivalent).
+State readback uses the GLOBAL robonix/primitive/hand/get_state contract
+(hand/srv/GetHandState.srv; this deployment has no ROS backend, so the
+state_joint / state_finger topic_out streams are not served). get_state is an
+on-demand acquisition, not a cache read:
+
+  * state.joints — one fresh 0x01 position reply, normalized [0,1], one entry
+    per info axis by name;
+  * sampled_at_unix_s — time.time() captured before the first query;
+  * moving — two fresh position replies at least _MOTION_WINDOW_S apart; true
+    when any axis changes by at least one firmware step (1/255) between them;
+  * faults — one fresh 0x35 motor fault-code reply, decoded per axis;
+  * contact_forces_valid=false, contacts=[] — the O6 CAN SDK exposes only raw
+    pressure-sensor counts (not calibrated newtons), and units without a touch
+    sensor report touch_type=-1. The contract forbids reporting raw units,
+    current or torque limits as contact force, so no force is claimed.
+
+No command target or cached reply is returned as a measurement. If a fresh
+reply is missing or malformed, get_state returns ok=false.
 
 Not provided: state_joint / state_finger (topic_out — need a ROS backend) and
 the finger-level move_finger / set_finger_* contracts (the joint interface fully
@@ -32,6 +47,7 @@ from __future__ import annotations
 import math
 import os
 import threading
+import time
 
 from robonix_api import Primitive, Ok, Err
 
@@ -62,6 +78,25 @@ _NAME2IDX = {name: i for i, name in enumerate(_NAMES)}
 assert _NAMES == list(AXIS_NAMES), f"axis order drift: {_NAMES} vs {list(AXIS_NAMES)}"
 _NUM = NUM_AXES
 
+# get_state motion sampling: two fresh position replies taken at least this
+# much time apart (measured from the first reply to the second query). One
+# firmware step is 1/255 in normalized units; a change of at least one step
+# between the two samples counts as motion. This is a short on-demand
+# observation, not a velocity estimate: drift slower than one count per window
+# reads as moving=false (which the contract says does not establish contact).
+_MOTION_WINDOW_S = 0.10
+_MOTION_EPS = 0.5 / 255.0
+
+# O6 CAN motor fault codes (vendor SDK doc/API-Reference.md): 0 = normal,
+# 1 = current overload, 2 = over-temperature, 3 = encoder error,
+# 4 = over/under-voltage. Unknown nonzero codes are still reported verbatim.
+_FAULT_MEANINGS = {
+    1: "current overload",
+    2: "over-temperature",
+    3: "encoder error",
+    4: "over/under-voltage",
+}
+
 # ── shared state ──────────────────────────────────────────────────────────────
 _hand = None
 _lock = threading.Lock()
@@ -71,6 +106,28 @@ _targets = [0.0] * _NUM
 
 
 # ── helpers ───────────────────────────────────────────────────────────────────
+def _fault_messages(raw):
+    """Decode per-axis O6 motor fault codes into contract fault strings.
+
+    `raw` must hold one code per info axis (0 = no fault); any other length is
+    treated as an unavailable/malformed fault report. Returns an empty list
+    when every code is 0, otherwise one human-readable string per faulty axis.
+    """
+    if len(raw) != _NUM:
+        raise ValueError(f"fault reply has {len(raw)} codes, expected {_NUM}")
+    out = []
+    for name, code in zip(_NAMES, raw):
+        code = int(code)
+        if code == 0:
+            continue
+        meaning = _FAULT_MEANINGS.get(code)
+        if meaning is None:
+            out.append(f"{name}: motor fault code {code}")
+        else:
+            out.append(f"{name}: motor fault code {code} ({meaning})")
+    return out
+
+
 def _overlay(base, items):
     """Overlay `items` (repeated {name, value}) onto a copy of `base` (6-vector),
     addressing axes by name. Returns (new_vector, None) or (None, error_message).
@@ -184,19 +241,58 @@ def set_joint_torque_limits(request, context):
 
 @o6_hand.grpc("robonix/primitive/hand/get_state")
 def get_state(request, context):
-    """Read current control-axis positions (normalized [0,1], 1=closed), in
-    info's axis order. Contract: robonix/primitive/hand/get_state."""
+    """Read one measured acquisition of the hand. Contract:
+    robonix/primitive/hand/get_state (hand/srv/GetHandState.srv).
+
+    Positions are fresh measured feedback in info's axis order, [0,1] with
+    1=closed. moving is derived from two fresh position replies at least
+    _MOTION_WINDOW_S apart (any axis change of one firmware step or more);
+    sampled_at_unix_s is the start of the acquisition, before the first query.
+    faults are fresh motor fault codes. contact forces are not reported: the O6
+    CAN SDK only exposes raw pressure-sensor counts, not newtons, so
+    contact_forces_valid is false with an empty contacts array. Missing or
+    short replies return ok=false; no cached position or command target is
+    returned as a measurement.
+    """
     _ = request, context
     with _lock:
         hand = _hand
         if hand is None:
-            return hand_pb2.GetJointState_Response(ok=False, message="hand not initialized")
+            return hand_pb2.GetHandState_Response(
+                ok=False, message="hand not initialized — Driver(CMD_INIT) failed or never ran"
+            )
+        sampled_at = time.time()
         try:
-            pos = hand.read_joint_pos()
+            first = hand.read_joint_pos()
+            first_reply_at = time.monotonic()
+            raw_faults = hand.read_faults()
+            remaining = _MOTION_WINDOW_S - (time.monotonic() - first_reply_at)
+            if remaining > 0.0:
+                time.sleep(remaining)
+            second = hand.read_joint_pos()
+            faults = _fault_messages(raw_faults)
+            if len(first) != _NUM or len(second) != _NUM:
+                raise ValueError(
+                    f"expected {_NUM} axes, got {len(first)} and {len(second)} position values"
+                )
         except Exception as exc:  # noqa: BLE001
-            return hand_pb2.GetJointState_Response(ok=False, message=f"read state failed: {exc}")
-    return hand_pb2.GetJointState_Response(
-        ok=True, message="", positions=[float(v) for v in pos[:_NUM]]
+            return hand_pb2.GetHandState_Response(
+                ok=False, message=f"read state failed: {exc}"
+            )
+    joints = [
+        hand_pb2.JointValue(name=name, value=float(value))
+        for name, value in zip(_NAMES, first)
+    ]
+    moving = any(abs(b - a) > _MOTION_EPS for a, b in zip(first, second))
+    return hand_pb2.GetHandState_Response(
+        ok=True,
+        message="",
+        state=hand_pb2.JointState(joints=joints),
+        sampled_at_unix_s=float(sampled_at),
+        moving=bool(moving),
+        faults=faults,
+        contact_forces_valid=False,
+        contacts=[],
     )
 
 
