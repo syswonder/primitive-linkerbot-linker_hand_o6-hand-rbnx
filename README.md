@@ -1,3 +1,15 @@
+> [!IMPORTANT]
+> **Archived / Migrated to Monorepo**: This repository has been migrated into [`syswonder/robonix`](https://github.com/syswonder/robonix/tree/dev) (`dev` branch) and is frozen for archival. All future development, bug fixes, and issues are tracked in the monorepo.
+>
+> - **New location**: [`primitives/hand/linker_o6/`](https://github.com/syswonder/robonix/tree/dev/primitives/hand/linker_o6/)
+> - **Merged PR(s)**: [#476](https://github.com/syswonder/robonix/pull/476) (`134b2a8656`)
+> - **Last standalone version**: `main` @ `4afe5863d0`
+> - **Notes**: Unified with the RS-485/JAKA LinkerHand O6 driver into a single shared primitive (`primitives/hand/linker_o6/`).
+>
+> **How to switch**:
+> 1. Clone or pull `syswonder/robonix` (`dev` branch) and export `ROBONIX_SOURCE_PATH="$(pwd -P)"`.
+> 2. In your `robonix_manifest.yaml`, replace the `url`/`branch` entry for this repository with `path: ${ROBONIX_SOURCE_PATH}/primitives/hand/linker_o6`.
+
 # primitive-linkerbot-linker_hand_o6-hand-rbnx
 
 *[中文版](./README_CN.md)*
