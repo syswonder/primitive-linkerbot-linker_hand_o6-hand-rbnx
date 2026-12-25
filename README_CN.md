@@ -1,3 +1,15 @@
+> [!IMPORTANT]
+> **仓库已迁移并准备归档**：本仓库已迁入主仓 [`syswonder/robonix`](https://github.com/syswonder/robonix/tree/dev)（`dev` 分支），后续不再在原仓更新。新功能、修复与 Issue 请统一在主仓跟进。
+>
+> - **新主仓目录**：[`primitives/hand/linker_o6/`](https://github.com/syswonder/robonix/tree/dev/primitives/hand/linker_o6/)
+> - **已合并主仓 PR**：[#476](https://github.com/syswonder/robonix/pull/476)（`134b2a8656`）
+> - **本仓最后可用版本**：`main` @ `4afe5863d0`
+> - **说明**：已与 RS-485/JAKA 版 LinkerHand O6 驱动合并为统一的共享原语（`primitives/hand/linker_o6/`）。
+>
+> **切换步骤**：
+> 1. 拉取 `syswonder/robonix` 的 `dev` 分支并在主仓根目录执行 `export ROBONIX_SOURCE_PATH="$(pwd -P)"`。
+> 2. 在部署清单 `robonix_manifest.yaml` 中移除本原仓的 `url`/`branch`，改为 `path: ${ROBONIX_SOURCE_PATH}/primitives/hand/linker_o6`。
+
 # primitive-linkerbot-linker_hand_o6-hand-rbnx
 
 *[English](./README.md)*
